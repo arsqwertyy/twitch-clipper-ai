@@ -30,7 +30,12 @@ import customtkinter as ctk
 import yaml
 from PIL import Image
 
-from ai_metadata import AIMetadataEnhancer, DEFAULT_AI_METADATA_CFG
+from ai_metadata import (
+    AIMetadataEnhancer,
+    DEFAULT_AI_METADATA_CFG,
+    load_ai_secret_key,
+    save_ai_secret_key,
+)
 from chat_monitor import ClipEvent, TwitchChatMonitor, WindowStats, parse_channels_list
 from emote_manager import ChannelEmoteManager
 from ffmpeg_utils import WIN_NO_WINDOW, atomic_write_text, get_ffmpeg_path, setup_nvidia_dlls
@@ -345,7 +350,7 @@ class TwitchClipperApp(ctk.CTk):
         # Авто-загрузчики в YouTube Shorts и TikTok (единый непрерывный ТОП-5 пул)
         self.yt_uploader = YouTubeShortsUploader(self.base_dir, self.cfg.get("youtube"))
         self.tt_uploader = TikTokUploader(self.base_dir, self.cfg.get("tiktok"))
-        self.ai_enhancer = AIMetadataEnhancer(self.cfg.get("ai_metadata"))
+        self.ai_enhancer = AIMetadataEnhancer(self.cfg.get("ai_metadata"), base_dir=self.base_dir)
         self._yt_cond = threading.Condition()
         self._yt_manual_jobs: list[dict] = []
         self._yt_candidates_pool: list[dict] = []
@@ -2064,7 +2069,10 @@ class TwitchClipperApp(ctk.CTk):
             show="•",
             font=ctk.CTkFont(size=12),
         )
-        self.ai_api_key_entry.insert(0, str(ai_cfg.get("api_key", "")))
+        self.ai_api_key_entry.insert(
+            0,
+            str(ai_cfg.get("api_key") or "").strip() or load_ai_secret_key(self.base_dir),
+        )
         self.ai_api_key_entry.pack(fill="x", pady=(0, 2))
 
         # Нижний блок: Ключевые слова и кнопки сохранения
@@ -4875,7 +4883,8 @@ class TwitchClipperApp(ctk.CTk):
             ai_cfg["provider"] = (self.ai_provider_var.get() or "gemini").strip()
             ai_cfg["model"] = (self.ai_model_entry.get() or "gemini-3.5-flash-lite").strip()
             ai_cfg["base_url"] = (self.ai_base_url_entry.get() or "").strip()
-            ai_cfg["api_key"] = (self.ai_api_key_entry.get() or "").strip()
+            save_ai_secret_key((self.ai_api_key_entry.get() or "").strip(), self.base_dir)
+            ai_cfg["api_key"] = ""
             self.ai_enhancer.update_cfg(ai_cfg)
 
             with self._yt_cond:

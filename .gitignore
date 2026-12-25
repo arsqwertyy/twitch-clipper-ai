@@ -8,6 +8,7 @@ youtube_uploads.json
 .tt_studio_session.json
 .tt_chrome_profile/
 tiktok_uploads.json
+.ai_secrets.json
 
 # Виртуальное окружение и кэш Python
 .venv/

@@ -53,7 +53,7 @@ async def main_async(args: argparse.Namespace) -> None:
 
     yt_uploader = YouTubeShortsUploader(base_dir, cfg.get("youtube"))
     tt_uploader = TikTokUploader(base_dir, cfg.get("tiktok"))
-    ai_enhancer = AIMetadataEnhancer(cfg.get("ai_metadata"))
+    ai_enhancer = AIMetadataEnhancer(cfg.get("ai_metadata"), base_dir=base_dir)
     if args.youtube_login:
         console.print("[bold red]📺 Открываю Google Chrome для входа в YouTube Studio...[/bold red]")
         ok, msg = await asyncio.to_thread(

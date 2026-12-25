@@ -3,7 +3,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from ai_metadata import AIMetadataEnhancer
+from ai_metadata import AIMetadataEnhancer, load_ai_secret_key, save_ai_secret_key
 from audio_analyzer import SmartTrimResult, compute_banner_placements, compute_smart_hook_trim
 from chat_monitor import TwitchChatMonitor, normalize_channel, parse_channels_list
 from emote_manager import ChannelEmoteManager, classify_emote_name
@@ -861,10 +861,11 @@ class TestGameHashtagsAndUpgrades(unittest.TestCase):
             (clips_dir / "с_баннером_recrent_20261226_020202_score90.mp4").write_bytes(b"x")
 
             today = datetime.now().strftime("%Y-%m-%d")
+            yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
             yt_hist = {
                 "uploads": {
                     "clip_a.mp4": {"date": today, "uploaded_at": f"{today} 12:00:00"},
-                    "с_баннером_recrent_20261225_100000_score70.mp4": {"date": "2026-12-25", "uploaded_at": "2026-12-25 10:00:00"},
+                    "с_баннером_recrent_20261225_100000_score70.mp4": {"date": yesterday, "uploaded_at": f"{yesterday} 10:00:00"},
                 }
             }
             tt_hist = {
@@ -904,64 +905,76 @@ class TestGameHashtagsAndUpgrades(unittest.TestCase):
         self.assertIn("Style: TikTok,Segoe UI Black,72,", doc)
         self.assertIn(",110,140,420,1", doc)
 
+    def test_ai_secret_file_storage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            self.assertEqual(load_ai_secret_key(tmp), "")
+            save_ai_secret_key("secret-test-val", tmp)
+            self.assertEqual(load_ai_secret_key(tmp), "secret-test-val")
+            enh = AIMetadataEnhancer({"enabled": True, "provider": "gemini", "api_key": ""}, base_dir=tmp)
+            self.assertTrue(enh.is_configured())
+            self.assertEqual(enh._resolve_api_key(), "secret-test-val")
+
     def test_ai_metadata_enhancer_gemini_and_fallback(self) -> None:
-        enhancer = AIMetadataEnhancer(
-            {"enabled": True, "provider": "gemini", "api_key": "fake-key-for-test", "model": "gemini-3.5-flash-lite"}
-        )
-        fake_resp = MagicMock()
-        fake_resp.raise_for_status.return_value = None
-        fake_resp.json.return_value = {
-            "candidates": [
-                {
-                    "content": {
-                        "parts": [
-                            {
-                                "text": '```json\n{"yt_title": "Рекрент дал невероятный клатч! #recrent", "yt_desc": "Жёсткий раунд", "tt_caption": "Нереальный момент #shorts", "first_comment": "Оцените клатч от 1 до 10?"}\n```'
-                            }
-                        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            enhancer = AIMetadataEnhancer(
+                {"enabled": True, "provider": "gemini", "api_key": "fake-key-for-test", "model": "gemini-3.5-flash-lite"},
+                base_dir=Path(tmpdir),
+            )
+            fake_resp = MagicMock()
+            fake_resp.raise_for_status.return_value = None
+            fake_resp.json.return_value = {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": '```json\n{"yt_title": "Рекрент дал невероятный клатч! #recrent", "yt_desc": "Жёсткий раунд", "tt_caption": "Нереальный момент #shorts", "first_comment": "Оцените клатч от 1 до 10?"}\n```'
+                                }
+                            ]
+                        }
                     }
-                }
-            ]
-        }
+                ]
+            }
 
-        with patch("ai_metadata.requests.post", return_value=fake_resp) as mock_post:
-            out = enhancer.enhance_metadata(
-                channel="recrent",
-                moment_tag="🔥 Хайп",
-                transcript_text="Вот это клатч один в четыре на мираже",
-                game_name="Counter-Strike 2",
-                fallback_yt_title="FB Title",
-                fallback_yt_desc="#recrent #cs2 #shorts",
-                fallback_tt_caption="#recrent #cs2 #рек",
-                fallback_comment="FB Comment",
-            )
-        self.assertTrue(out["used_ai"])
-        self.assertIn("Рекрент дал невероятный клатч", out["yt_title"])
-        self.assertIn("#cs2", out["yt_desc"])
-        self.assertNotIn("#shorts", out["tt_caption"].lower())
-        self.assertIn("#cs2", out["tt_caption"])
-        # Проверяем безопасность заголовка (ключ не в URL) и отсутствие deprecated temperature
-        call_url = mock_post.call_args[0][0]
-        call_kwargs = mock_post.call_args[1]
-        self.assertNotIn("fake-key-for-test", call_url)
-        self.assertEqual(call_kwargs["headers"].get("x-goog-api-key"), "fake-key-for-test")
-        self.assertNotIn("temperature", call_kwargs["json"].get("generationConfig", {}))
+            with patch("ai_metadata.requests.post", return_value=fake_resp) as mock_post:
+                out = enhancer.enhance_metadata(
+                    channel="recrent",
+                    moment_tag="🔥 Хайп",
+                    transcript_text="Вот это клатч один в четыре на мираже",
+                    game_name="Counter-Strike 2",
+                    fallback_yt_title="FB Title",
+                    fallback_yt_desc="#recrent #cs2 #shorts",
+                    fallback_tt_caption="#recrent #cs2 #рек",
+                    fallback_comment="FB Comment",
+                )
+            self.assertTrue(out["used_ai"])
+            self.assertIn("Рекрент дал невероятный клатч", out["yt_title"])
+            self.assertIn("#cs2", out["yt_desc"])
+            self.assertNotIn("#shorts", out["tt_caption"].lower())
+            self.assertIn("#cs2", out["tt_caption"])
+            # Проверяем безопасность заголовка (ключ не в URL) и отсутствие deprecated temperature
+            call_url = mock_post.call_args[0][0]
+            call_kwargs = mock_post.call_args[1]
+            self.assertNotIn("fake-key-for-test", call_url)
+            self.assertEqual(call_kwargs["headers"].get("x-goog-api-key"), "fake-key-for-test")
+            self.assertNotIn("temperature", call_kwargs["json"].get("generationConfig", {}))
 
-        # Fallback при ошибке сети
-        with patch("ai_metadata.requests.post", side_effect=requests.Timeout("timeout")):
-            fb = enhancer.enhance_metadata(
-                channel="recrent",
-                moment_tag="🔥 Хайп",
-                transcript_text="Вот это клатч один в четыре на мираже",
-                game_name="Counter-Strike 2",
-                fallback_yt_title="FB Title",
-                fallback_yt_desc="#recrent #cs2 #shorts",
-                fallback_tt_caption="#recrent #cs2 #рек",
-                fallback_comment="FB Comment",
-            )
-        self.assertFalse(fb["used_ai"])
-        self.assertEqual(fb["yt_title"], "FB Title")
-        self.assertEqual(fb["first_comment"], "FB Comment")
+            # Fallback при ошибке сети
+            with patch("ai_metadata.requests.post", side_effect=requests.Timeout("timeout")):
+                fb = enhancer.enhance_metadata(
+                    channel="recrent",
+                    moment_tag="🔥 Хайп",
+                    transcript_text="Вот это клатч один в четыре на мираже",
+                    game_name="Counter-Strike 2",
+                    fallback_yt_title="FB Title",
+                    fallback_yt_desc="#recrent #cs2 #shorts",
+                    fallback_tt_caption="#recrent #cs2 #рек",
+                    fallback_comment="FB Comment",
+                )
+            self.assertFalse(fb["used_ai"])
+            self.assertEqual(fb["yt_title"], "FB Title")
+            self.assertEqual(fb["first_comment"], "FB Comment")
 
 
 if __name__ == "__main__":

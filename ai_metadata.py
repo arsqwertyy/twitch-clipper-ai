@@ -1,11 +1,15 @@
 import json
 import os
 import re
+from pathlib import Path
 from typing import Optional
 
 import requests
 
+from ffmpeg_utils import atomic_write_text
 from subtitle_burner import _mask_profanity_for_subs
+
+AI_SECRETS_FILENAME = ".ai_secrets.json"
 
 DEFAULT_AI_METADATA_CFG: dict = {
     "enabled": False,
@@ -15,6 +19,32 @@ DEFAULT_AI_METADATA_CFG: dict = {
     "base_url": "",
     "timeout_seconds": 8.0,
 }
+
+
+def load_ai_secret_key(base_dir: Optional[Path] = None) -> str:
+    """Читает локальный API-ключ ИИ из игнорируемого файла .ai_secrets.json."""
+    root = Path(base_dir).resolve() if base_dir is not None else Path(__file__).resolve().parent
+    sec_path = root / AI_SECRETS_FILENAME
+    if not sec_path.exists():
+        return ""
+    try:
+        data = json.loads(sec_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return str(data.get("api_key") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def save_ai_secret_key(api_key: str, base_dir: Optional[Path] = None) -> None:
+    """Атомарно сохраняет локальный API-ключ ИИ в игнорируемый файл .ai_secrets.json."""
+    root = Path(base_dir).resolve() if base_dir is not None else Path(__file__).resolve().parent
+    sec_path = root / AI_SECRETS_FILENAME
+    atomic_write_text(
+        sec_path,
+        json.dumps({"api_key": (api_key or "").strip()}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 
 _PROFANITY_MASK_RE = re.compile(r"[а-яА-ЯёЁ]+")
 
@@ -64,7 +94,8 @@ class AIMetadataEnhancer:
     При любой ошибке/таймауте бесшумно возвращает эвристические fallback-значения.
     """
 
-    def __init__(self, cfg: Optional[dict] = None):
+    def __init__(self, cfg: Optional[dict] = None, base_dir: Optional[Path] = None):
+        self.base_dir = Path(base_dir).resolve() if base_dir is not None else Path(__file__).resolve().parent
         self.cfg: dict = dict(DEFAULT_AI_METADATA_CFG)
         self.update_cfg(cfg)
 
@@ -82,6 +113,9 @@ class AIMetadataEnhancer:
         cfg_key = str(self.cfg.get("api_key") or "").strip()
         if cfg_key:
             return cfg_key
+        local_key = load_ai_secret_key(self.base_dir)
+        if local_key:
+            return local_key
         if self._provider() == "gemini":
             return os.environ.get("GEMINI_API_KEY", "").strip()
         return os.environ.get("OPENAI_API_KEY", "").strip()
