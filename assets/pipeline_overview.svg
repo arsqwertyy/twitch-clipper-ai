@@ -25,7 +25,7 @@
     TWITCH CLIPPER AI — END-TO-END AUTONOMOUS PIPELINE &amp; 9:16 LAYOUT
   </text>
   <text x="36" y="68" fill="#9c9cab" font-family="Segoe UI, Ubuntu, sans-serif" font-size="13">
-    Multi-Channel Streamlink Ring Buffer • 7TV/BTTV Emote Wave Engine • Faster-Whisper CUDA • YuNet ONNX • YouTube Data API v3
+    Multi-Channel Streamlink Ring Buffer • 7TV/BTTV Emote Wave Engine • Faster-Whisper CUDA • YuNet ONNX • YouTube Studio CDP
   </text>
 
   <!-- Stage 1: Ingestion & Detection -->
@@ -33,8 +33,8 @@
   <rect x="36" y="96" width="235" height="32" rx="12" fill="url(#purpleGrad)"/>
   <text x="153" y="117" fill="#ffffff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="bold" text-anchor="middle">1. LIVE INGESTION &amp; CHAT AI</text>
   <text x="52" y="148" fill="#00f2fe" font-family="Consolas, monospace" font-size="12">• Twitch GQL + IRC SSL</text>
-  <text x="52" y="170" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• 8,300+ 7TV &amp; BTTV Emotes</text>
-  <text x="52" y="192" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• Robust MAD Z-Score Engine</text>
+  <text x="52" y="170" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• 7TV &amp; BTTV Emote Waves</text>
+  <text x="52" y="192" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• 5 Triggers + MAD Z-Score</text>
   <text x="52" y="214" fill="#00e676" font-family="Segoe UI, sans-serif" font-size="12">• Voice Peak Tracker (250-3600Hz)</text>
 
   <!-- Arrow 1->2 -->
@@ -47,38 +47,38 @@
   <text x="441" y="117" fill="#0b0b10" font-family="Segoe UI, sans-serif" font-size="13" font-weight="bold" text-anchor="middle">2. WHISPER CUDA &amp; YUNET</text>
   <text x="335" y="148" fill="#fbc531" font-family="Consolas, monospace" font-size="12">• Faster-Whisper large-v3-turbo</text>
   <text x="335" y="170" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• YuNet ONNX Face &amp; Box Crop</text>
-  <text x="335" y="192" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• Smart Hook Phrase Boundary</text>
-  <text x="335" y="214" fill="#00f2fe" font-family="Segoe UI, sans-serif" font-size="12">• Cliffhanger Pause Placement</text>
+  <text x="335" y="192" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• Smart Hook &amp; Soft Censoring</text>
+  <text x="335" y="214" fill="#00f2fe" font-family="Segoe UI, sans-serif" font-size="12">• HEVC Alpha / Chromakey Banner</text>
 
   <!-- Arrow 2->3 -->
   <line x1="564" y1="168" x2="598" y2="168" stroke="#00f2fe" stroke-width="2.5"/>
   <polygon points="598,162 610,168 598,174" fill="#00f2fe"/>
 
-  <!-- Stage 3: Tournament & YouTube API -->
+  <!-- Stage 3: TOP-5 Pool & YouTube Studio CDP -->
   <rect x="612" y="96" width="235" height="145" rx="12" fill="#181824" stroke="#ff5252" stroke-width="1.8"/>
   <rect x="612" y="96" width="235" height="32" rx="12" fill="url(#redGrad)"/>
-  <text x="729" y="117" fill="#ffffff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="bold" text-anchor="middle">3. KING OF THE HOUR &amp; YT</text>
-  <text x="628" y="148" fill="#ffd32a" font-family="Consolas, monospace" font-size="12">• Candidate Pool Ranking</text>
-  <text x="628" y="170" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• Whisper Story Quality Score</text>
-  <text x="628" y="192" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• YouTube Data API v3 Upload</text>
-  <text x="628" y="214" fill="#00e676" font-family="Segoe UI, sans-serif" font-size="12">• Auto First Creator Comment</text>
+  <text x="729" y="117" fill="#ffffff" font-family="Segoe UI, sans-serif" font-size="13" font-weight="bold" text-anchor="middle">3. TOP-5 POOL &amp; YT STUDIO</text>
+  <text x="628" y="148" fill="#ffd32a" font-family="Consolas, monospace" font-size="12">• Diverse TOP-5 (max 2/ch)</text>
+  <text x="628" y="170" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• Whisper Quality Scorer</text>
+  <text x="628" y="192" fill="#f5f6fa" font-family="Segoe UI, sans-serif" font-size="12">• Chrome/Edge Playwright CDP</text>
+  <text x="628" y="214" fill="#00e676" font-family="Segoe UI, sans-serif" font-size="12">• Confirmed Upload &amp; Comment</text>
 
   <!-- Bottom Box: NVENC Render Specs -->
   <rect x="36" y="264" width="811" height="142" rx="12" fill="#14141d" stroke="#2a2a3c" stroke-width="1.5"/>
   <text x="56" y="294" fill="#00f2fe" font-family="Segoe UI, sans-serif" font-size="14" font-weight="bold">
-    ⚡ NVIDIA RTX HARDWARE PIPELINE &amp; TOURNAMENT SELECTION ENGINE
+    ⚡ NVIDIA RTX ATOMIC PIPELINE &amp; CONTINUOUS TOP-5 RANKING ENGINE
   </text>
   <text x="56" y="322" fill="#d2d2e0" font-family="Consolas, monospace" font-size="12">
-    HypeRank = ViralScore×1.0 + Z_Score×8.0 + ln(1 + PeakScore)×12.0 + WhisperSpeechScore(-45..+26)
+    HypeRank = Viral×0.9 + Z×8.0 + ln(1+Peak)×6.5 + Surge/React/Voice + WhisperSpeech(-55..+42)
   </text>
   <text x="56" y="350" fill="#9c9cab" font-family="Segoe UI, sans-serif" font-size="12">
-    • Minimum Clip Guard: ≥ 20s duration &amp; ≥ 6 spoken words (eliminates silent / empty cutscenes &amp; chat poll bait)
+    • Pre-Render Guard: ≥ 18s &amp; ≥ 6 words (rejects cutscenes, ads, chat-poll bait &amp; unsafe terms)
   </text>
   <text x="56" y="374" fill="#9c9cab" font-family="Segoe UI, sans-serif" font-size="12">
-    • First-Batch Fast Start: 12-minute initial selection pool on startup, followed by 60-minute King-of-the-Hour cycles
+    • Persistent TOP-5 Pool (_top5_pool.json): publishes #1 leader on interval + random human jitter
   </text>
   <text x="56" y="396" fill="#00e676" font-family="Segoe UI, sans-serif" font-size="12">
-    • Auto Disk Hygiene: 150s rolling .ts buffer + automatic post-upload candidate cleanup
+    • Crash-Safe Hygiene: atomic temp-to-final renders, atomic config/JSON writes &amp; 150s .ts buffer
   </text>
 
   <!-- Right Panel: 9:16 Vertical Layout Mockup -->
@@ -99,8 +99,8 @@
 
   <!-- Banner Overlay -->
   <rect x="900" y="182" width="144" height="44" rx="8" fill="#2c1654" stroke="#fbc531" stroke-width="1.5"/>
-  <text x="972" y="202" fill="#fbc531" font-family="Segoe UI, sans-serif" font-size="10" font-weight="bold" text-anchor="middle">📢 SMART CLIFFHANGER</text>
-  <text x="972" y="217" fill="#ffffff" font-family="Consolas, monospace" font-size="9" text-anchor="middle">Voiced Banner Pause</text>
+  <text x="972" y="202" fill="#fbc531" font-family="Segoe UI, sans-serif" font-size="10" font-weight="bold" text-anchor="middle">📢 MID / SMART PAUSE</text>
+  <text x="972" y="217" fill="#ffffff" font-family="Consolas, monospace" font-size="9" text-anchor="middle">Voiced Alpha Banner</text>
 
   <!-- Karaoke Subtitles -->
   <rect x="898" y="324" width="148" height="38" rx="8" fill="#000000" fill-opacity="0.72" stroke="#ffd32a" stroke-width="1.2"/>

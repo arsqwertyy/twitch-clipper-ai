@@ -9,7 +9,7 @@ on:
 
 jobs:
   lint-and-verify:
-    name: Syntax & Module Verification (Python 3.12)
+    name: Syntax, Config & Unit Tests (Python 3.12)
     runs-on: ubuntu-latest
 
     steps:
@@ -21,12 +21,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Compile & Verify All Python Modules
+      - name: Install Minimal Test Dependencies
+        run: pip install pyyaml numpy requests
+
+      - name: Compile, Validate Config & Run Unit Tests
         run: |
-          python -m py_compile *.py
+          python -m py_compile *.py launcher/*.py tests/test_core.py
           python -c "import pathlib, yaml; cfg = yaml.safe_load(pathlib.Path('config.yaml').read_text(encoding='utf-8')); assert 'channels' in cfg and 'detector' in cfg"
+          python -m unittest discover -s tests -v
         env:
           PYTHONPATH: .
-      - name: Install PyYAML for Config Validation
-        if: failure()
-        run: pip install pyyaml && python -c "import pathlib, yaml; cfg = yaml.safe_load(pathlib.Path('config.yaml').read_text(encoding='utf-8')); assert 'channels' in cfg"

@@ -1,9 +1,29 @@
 import os
 import shutil
 import subprocess
+import sys
+import threading
 from pathlib import Path
 
 WIN_NO_WINDOW: int = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None:
+    """Атомарно записывает текст в файл через временный файл в той же директории."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with tmp_path.open("w", encoding=encoding) as f:
+            f.write(content)
+            f.flush()
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def setup_nvidia_dlls() -> None:
@@ -51,7 +71,15 @@ def get_ffmpeg_path() -> str:
 
 
 def get_streamlink_cmd() -> list[str]:
-    """Возвращает команду для запуска streamlink из виртуального окружения или PATH."""
+    """Возвращает команду для запуска streamlink через python -m (устойчиво к переносу папки и кириллице в пути)."""
+    venv_python = Path(__file__).resolve().parent / ".venv" / "Scripts" / "python.exe"
+    if venv_python.exists():
+        return [str(venv_python), "-m", "streamlink"]
+
+    sibling_python = Path(sys.executable).resolve().parent / "python.exe"
+    if sibling_python.exists():
+        return [str(sibling_python), "-m", "streamlink"]
+
     venv_streamlink = Path(__file__).resolve().parent / ".venv" / "Scripts" / "streamlink.exe"
     if venv_streamlink.exists():
         return [str(venv_streamlink)]

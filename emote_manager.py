@@ -8,6 +8,8 @@ from typing import Callable, Optional
 
 import requests
 
+from ffmpeg_utils import atomic_write_text
+
 
 TWITCH_GQL_URL = "https://gql.twitch.tv/gql"
 TWITCH_PUBLIC_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko"
@@ -197,8 +199,11 @@ class ChannelEmoteManager:
     def _save_cache(self) -> None:
         with self._lock:
             try:
-                self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-                self.cache_path.write_text(json.dumps(self._data, ensure_ascii=False, indent=2), encoding="utf-8")
+                atomic_write_text(
+                    self.cache_path,
+                    json.dumps(self._data, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
             except Exception:
                 pass
 
@@ -278,6 +283,9 @@ class ChannelEmoteManager:
 
         s7_names: list[str] = []
         bttv_names: list[str] = []
+        s7_ok = False
+        bttv_ok = False
+        req_headers = {"User-Agent": "Mozilla/5.0"}
 
         # 1. Загружаем 7TV эмоуты канала
         for url in (
@@ -285,25 +293,66 @@ class ChannelEmoteManager:
             f"https://7tv.io/v3/users/twitch/{uid}",
         ):
             try:
-                r7 = requests.get(url, timeout=12)
+                r7 = requests.get(url, headers=req_headers, timeout=12)
                 if r7.status_code == 200:
                     em_list = ((r7.json().get("emote_set") or {}).get("emotes")) or []
                     s7_names = [str(e.get("name") or "").strip() for e in em_list if e.get("name")]
+                    s7_ok = True
                     break
                 if r7.status_code == 404:
+                    s7_ok = True
                     break
             except Exception:
                 continue
 
         # 2. Загружаем BetterTTV (BTTV) эмоуты канала
         try:
-            rb = requests.get(f"https://api.betterttv.net/3/cached/users/twitch/{uid}", timeout=8)
+            rb = requests.get(
+                f"https://api.betterttv.net/3/cached/users/twitch/{uid}",
+                headers=req_headers,
+                timeout=8,
+            )
             if rb.status_code == 200:
                 jd = rb.json()
                 raw_b = (jd.get("channelEmotes") or []) + (jd.get("sharedEmotes") or [])
                 bttv_names = [str(e.get("code") or "").strip() for e in raw_b if e.get("code")]
+                bttv_ok = True
+            elif rb.status_code == 404:
+                bttv_ok = True
         except Exception:
             pass
+
+        # Если оба провайдера временно недоступны — оставляем текущий кэш без изменений
+        if not s7_ok and not bttv_ok:
+            return self.get_channel_emote_stats(ch)
+
+        s7_count = len(s7_names)
+        bttv_count = len(bttv_names)
+
+        # Сохраняем прежние эмоуты провайдера, если он временно не ответил
+        if not s7_ok and isinstance(existing, dict):
+            if isinstance(existing.get("7tv_emotes"), list):
+                s7_names = [str(x) for x in existing["7tv_emotes"] if x]
+                s7_count = len(s7_names)
+            elif int(existing.get("7tv_count") or 0) > 0 and isinstance(existing.get("emotes"), list):
+                fresh_b_low = {n.lower() for n in bttv_names if n}
+                s7_names = [
+                    str(x) for x in existing["emotes"]
+                    if x and str(x).lower() not in fresh_b_low
+                ]
+                s7_count = int(existing.get("7tv_count") or 0)
+
+        if not bttv_ok and isinstance(existing, dict):
+            if isinstance(existing.get("bttv_emotes"), list):
+                bttv_names = [str(x) for x in existing["bttv_emotes"] if x]
+                bttv_count = len(bttv_names)
+            elif int(existing.get("bttv_count") or 0) > 0 and isinstance(existing.get("emotes"), list):
+                fresh_s7_low = {n.lower() for n in s7_names if n}
+                bttv_names = [
+                    str(x) for x in existing["emotes"]
+                    if x and str(x).lower() not in fresh_s7_low
+                ]
+                bttv_count = int(existing.get("bttv_count") or 0)
 
         seen: set[str] = set()
         combined: list[str] = []
@@ -315,20 +364,21 @@ class ChannelEmoteManager:
                 seen.add(low)
                 combined.append(name)
 
-        # Если сеть временно недоступна, сохраняем старый кэш
-        if not combined and isinstance(existing, dict) and existing.get("emotes"):
-            return self.get_channel_emote_stats(ch)
+        # При частичном сбое ставим TTL на ~30 минут, чтобы повторно догрузить недостающий провайдер
+        cache_ts = now if (s7_ok and bttv_ok) else (now - max(0.0, self.CACHE_TTL_SEC - 1800.0))
 
         with self._lock:
             self._data.setdefault("channels", {})[ch] = {
                 "twitch_id": uid,
-                "updated_ts": now,
-                "7tv_count": len(s7_names),
-                "bttv_count": len(bttv_names),
+                "updated_ts": cache_ts,
+                "7tv_count": s7_count,
+                "bttv_count": bttv_count,
+                "7tv_emotes": s7_names,
+                "bttv_emotes": bttv_names,
                 "emotes": combined,
             }
         self._save_cache()
-        return len(combined), len(s7_names), len(bttv_names)
+        return len(combined), s7_count, bttv_count
 
     def sync_channels(
         self,

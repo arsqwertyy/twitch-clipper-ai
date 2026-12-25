@@ -26,6 +26,11 @@ class ClipEvent:
     reaction_ratio: float = 0.0
     reaction_z: float = 0.0
     viral_score: float = 0.0
+    surge_ratio: float = 1.0
+    audio_z: float = 0.0
+    sustained_windows: int = 1
+    clip_call_users: int = 0
+    burst_velocity: float = 1.0
 
 
 @dataclass
@@ -51,7 +56,7 @@ class WindowStats:
 
 def normalize_channel(channel: str) -> str:
     """'https://www.twitch.tv/Name/videos?x=1' / '#Name' / 'Name' -> 'name'."""
-    s = channel.strip().split("?")[0].split("#")[0].rstrip("/")
+    s = channel.strip().split("?")[0].lstrip("#").split("#")[0].rstrip("/")
     m = re.search(r"twitch\.tv/([^/]+)", s, flags=re.IGNORECASE)
     if m:
         candidate = m.group(1).lower()
@@ -108,7 +113,7 @@ IGNORED_BOTS: set[str] = {
 }
 
 LAUGH_OR_HYPE_RE = re.compile(
-    r"(?:ахах|хаха|пхах|ъаъа|вхах|ыхах|ахха|хаах|пхаа|кекв|ору+|ржу+|угар\w*|kekw|omegalul|lulw|icant|\bw{3,}\b)",
+    r"(?:ахах|ахпх|хаха|пхах|ъаъа|вхах|вхаха|ыхах|ахха|хаах|пхаа|кекв|ору+|ржу+|угар\w*|жиза|рофл\w*|смешн\w*|kekw|omegalul|lulw|icant|pepelaugh|\blmao\b|\blmfao\b|\bw{3,}\b)",
     re.IGNORECASE,
 )
 CLIP_CALL_RE = re.compile(
@@ -116,19 +121,19 @@ CLIP_CALL_RE = re.compile(
     re.IGNORECASE,
 )
 LAUGH_CAT_RE = re.compile(
-    r"(?:ахах|хаха|пхах|ъаъа|вхах|ыхах|ахха|хаах|пхаа|кекв|ору+|ржу+|угар\w*|разорвал\w*|разъеб\w*|kekw|omegalul|lulw|\blul\b|\bicant\b|\bxdd?\b|\){4,})",
+    r"(?:ахах|ахпх|хаха|пхах|ъаъа|вхах|вхаха|ыхах|ахха|хаах|пхаа|кекв|ору+|ржу+|угар\w*|жиза|рофл\w*|смешн\w*|разорвал\w*|разъеб\w*|kekw|omegalul|lulw|pepelaugh|\blul\b|\bicant\b|\blmao\b|\blmfao\b|\bxdd?\b|\){4,})",
     re.IGNORECASE,
 )
 SHOCK_CAT_RE = re.compile(
-    r"(?:ебать|ебану\w*|ахуе\w*|охуе\w*|нихуя|пиздец|жесть|пипец|капец|охрене\w*|нихрена|ужас|кошмар|шо+к|wtf|wut|\bче+го+\b|\bчто+о+\b|\bкуда+\b|\bстой+\b|\bбля+\b|\bблять\b|\bсука\b|\bнахуй\b|\?{3,}|!{3,})",
+    r"(?:ебать|ебану\w*|ахуе\w*|охуе\w*|нихуя|пиздец|жесть|пипец|капец|охрене\w*|офиге\w*|нифига|нихрена|анрил|ёмаё|емае|омайгад|серь[её]зно|ужас|кошмар|шо+к|wtf|wut|\bomg\b|\baware\b|\bclueless\b|\bче+го+\b|\bчто+о+\b|\bкуда+\b|\bстой+\b|\bбля+\b|\bблять\b|\bсука\b|\bнахуй\b|\?{3,}|!{3,})",
     re.IGNORECASE,
 )
 HYPE_CAT_RE = re.compile(
-    r"(?:сюда+|имба|легенд\w*|гений|прайм|завоз|шедевр|красав\w*|соло\b|разнес\w*|pogchamp|\bpog\b|\bez\b|\bгг\b|\bgg\b|\bw{3,}\b|огонь|кайф|топчик|мощно|жестко)",
+    r"(?:сюда+|туда+|имба|легенд\w*|гений|прайм|завоз|шедевр|красав\w*|затащ\w*|вынес\w*|разъеб\w*|сигма|\bбаза\b|синема|\bcinema\b|\bgoat\b|гоат|клатч\w*|\bclutch\b|соло\b|разнес\w*|pogchamp|\bpog\b|\bez\b|\bгг\b|\bgg\b|\bw{3,}\b|огонь|кайф|топчик|мощно|жестко)",
     re.IGNORECASE,
 )
 CRINGE_CAT_RE = re.compile(
-    r"(?:кринж\w*|осужда\w*|\bбан\b|забан\w*|руин\w*|тильт\w*|фейл\w*|слил\b|позор|monkas|notlikethis|\bbruh\b|\bбрух\b)",
+    r"(?:кринж\w*|осужда\w*|\bбан\b|забан\w*|банворд\w*|спалил\w*|руин\w*|тильт\w*|фейл\w*|анлак\w*|\bunlucky\b|заскам\w*|скам\w*|подстав\w*|облом\w*|press\s*f|\brip\b|\bрип\b|слил\b|позор|monkas|notlikethis|\bbruh\b|\bбрух\b)",
     re.IGNORECASE,
 )
 ELONGATED_RE = re.compile(r"([аоуеяиыэю])\1{3,}|([aouey])\2{3,}", re.IGNORECASE)
@@ -139,12 +144,17 @@ SYSTEM_NOTICE_RE = re.compile(
     re.IGNORECASE,
 )
 # Голосования / приветствия / плюсики, которые дают ложный скачок объема без интересного момента
-POLL_DIGITS_RE = re.compile(r"^[+\-=0-9\s.,/]{1,6}$")
+POLL_DIGITS_RE = re.compile(
+    r"^(?:[+\-=0-9\s.,/]{1,8}|\d{1,2}\s*(?:/|из)\s*10|[абвгдabcd][.)]?)$",
+    re.IGNORECASE,
+)
 POLL_OR_GREETING_WORDS: set[str] = {
     "да", "нет", "не", "го", "гоу", "ку", "qq", "привет", "прив", "приветик",
     "здарова", "здорово", "хай", "йоу", "салют", "участвую", "плюс", "минус",
     "ок", "окей", "ага", "угу", "спс", "спасибо", "пока", "бб", "bb", "hi",
     "hello", "yes", "no", "plus", "minus", "добрый", "здравствуйте", "всем",
+    "лево", "право", "верх", "низ", "вперед", "вперёд", "назад", "налево",
+    "направо", "скип", "skip", "дальше", "пропуск",
 }
 
 EMOTION_LABELS: dict[str, str] = {
@@ -254,20 +264,28 @@ class TwitchChatMonitor:
         self.z_threshold: float = float(
             detector_cfg.get("z_score_threshold", self.profile.get("z_score_threshold", 2.45))
         )
-        # Минимальные шумовые пороги: учитываем обученный профиль конкретного стримера,
-        # чтобы средние/дневные стримы не блокировались завышенным глобальным порогом,
-        # а для крупных эфиров пороги автоматически масштабируются от живой медианы чата!
-        cfg_min_msgs = int(detector_cfg.get("min_messages_in_window", 10))
-        prof_min_msgs = int(self.profile.get("min_messages_in_window", cfg_min_msgs))
-        self.min_messages: int = max(4, min(cfg_min_msgs, prof_min_msgs))
+        # Минимальные шумовые пороги: масштабируем от обученного профиля конкретного стримера
+        # (не занижая крупный 50k-чат до глобальных 8 сообщ. и не завышая спокойный чат!)
+        cfg_min_msgs = int(detector_cfg.get("min_messages_in_window", 8))
+        if "min_messages_in_window" in self.profile:
+            prof_min_msgs = int(self.profile["min_messages_in_window"])
+            self.min_messages: int = max(4, min(40, int(round(prof_min_msgs * 0.65))))
+        else:
+            self.min_messages = max(4, cfg_min_msgs)
 
-        cfg_min_users = int(detector_cfg.get("min_unique_chatters", 8))
-        prof_min_users = int(self.profile.get("min_unique_chatters", cfg_min_users))
-        self.min_unique_chatters: int = max(3, min(cfg_min_users, prof_min_users))
+        cfg_min_users = int(detector_cfg.get("min_unique_chatters", 7))
+        if "min_unique_chatters" in self.profile:
+            prof_min_users = int(self.profile["min_unique_chatters"])
+            self.min_unique_chatters: int = max(3, min(35, int(round(prof_min_users * 0.65))))
+        else:
+            self.min_unique_chatters = max(3, cfg_min_users)
 
-        cfg_min_hype = float(detector_cfg.get("min_hype_score", 20.0))
-        prof_min_hype = float(self.profile.get("min_hype_score", cfg_min_hype))
-        self.min_hype_score: float = max(11.0, min(cfg_min_hype, prof_min_hype))
+        cfg_min_hype = float(detector_cfg.get("min_hype_score", 18.0))
+        if "min_hype_score" in self.profile:
+            prof_min_hype = float(self.profile["min_hype_score"])
+            self.min_hype_score: float = max(11.0, min(65.0, round(prof_min_hype * 0.60, 1)))
+        else:
+            self.min_hype_score = max(11.0, cfg_min_hype)
 
         self.profile_baseline_mean: float = float(self.profile.get("baseline_mean", 0.0))
         self.min_viral_score: float = max(0.0, float(detector_cfg.get("min_viral_score", 38.0)))
@@ -320,6 +338,11 @@ class TwitchChatMonitor:
         self._active_peak_reaction_z: float = 0.0
         self._active_peak_reaction_ratio: float = 0.0
         self._active_peak_viral: float = 0.0
+        self._active_peak_raw_viral: float = 0.0
+        self._active_peak_surge_ratio: float = 1.0
+        self._active_peak_audio_z: float = 0.0
+        self._active_peak_clip_callers: int = 0
+        self._active_peak_velocity: float = 1.0
         self._active_hyped_windows: int = 0
         self._active_moment_tag: str = "🔥 Хайп"
         self._active_msg_count: int = 0
@@ -462,6 +485,9 @@ class TwitchChatMonitor:
 
     def stop(self) -> None:
         self._running = False
+        for t in list(self._bg_tasks):
+            t.cancel()
+        self._bg_tasks.clear()
 
     async def _irc_loop(self) -> None:
         privmsg_re = re.compile(r"^:(?P<user>[^!]+)![^ ]+ PRIVMSG #\S+ :(?P<text>.*)$")
@@ -505,6 +531,8 @@ class TwitchChatMonitor:
 
                     match = privmsg_re.match(line)
                     if match:
+                        if self.is_stream_live is not None and not self.is_stream_live():
+                            continue
                         user = match.group("user")
                         text = match.group("text").strip()
                         if not is_ignored_chat_message(user, text):
@@ -548,6 +576,11 @@ class TwitchChatMonitor:
         self._active_peak_reaction_z = 0.0
         self._active_peak_reaction_ratio = 0.0
         self._active_peak_viral = 0.0
+        self._active_peak_raw_viral = 0.0
+        self._active_peak_surge_ratio = 1.0
+        self._active_peak_audio_z = 0.0
+        self._active_peak_clip_callers = 0
+        self._active_peak_velocity = 1.0
         self._active_hyped_windows = 0
         self._active_moment_tag = "🔥 Хайп"
         self._active_msg_count = 0
@@ -638,6 +671,25 @@ class TwitchChatMonitor:
                     cat_users.setdefault("hype", set()).add(user)
                     reaction_timestamps.append(ts)
 
+        # Анти-копипаста: если длинный не-эмоциональный текст (>=32 символов) повторяют >=40% окна (минимум 4 зрителя),
+        # помечаем такие сообщения как шум, чтобы рекламные/розыгрышные копипасты не вызывали ложный клип
+        if counted:
+            cp_users: dict[str, set[str]] = {}
+            for _ts, u, t, _sc, _cat, is_react in counted:
+                if is_react:
+                    continue
+                norm = re.sub(r"\s+", " ", t.lower()).strip()
+                if len(norm) >= 32:
+                    cp_users.setdefault(norm, set()).add(u)
+            cp_thresh = max(4, int(round(len(counted) * 0.40)))
+            spam_norms = {k for k, u_set in cp_users.items() if len(u_set) >= cp_thresh}
+            if spam_norms:
+                for idx_c, (c_ts, c_u, c_t, c_sc, c_cat, c_react) in enumerate(counted):
+                    if not c_react:
+                        norm = re.sub(r"\s+", " ", c_t.lower()).strip()
+                        if norm in spam_norms:
+                            counted[idx_c] = (c_ts, c_u, c_t, 0.20, "noise", False)
+
         msg_count = len(counted)
         unique_users = len(per_user)
         noise_count = sum(1 for x in counted if x[4] == "noise")
@@ -662,10 +714,11 @@ class TwitchChatMonitor:
         n_hist = len(self._score_history)
         if n_hist >= 2:
             mean_score, effective_std = self._robust_baseline(self._score_history, floor_std=3.2, rel_std=0.28)
-            # В первые 90 секунд после запуска мягко опираемся на обученную норму канала,
-            # чтобы самый первый рядовой момент после старта не срабатывал ложно на пустой истории
-            if n_hist < 9 and self.profile_baseline_mean > 0:
-                soft_floor = min(self.profile_baseline_mean * 0.65, 22.0)
+            # Мягкий нижний порог по обученному профилю канала: защищает от ложных срабатываний
+            # в первые 90 секунд после старта И после долгих тихих катсцен в игре
+            if self.profile_baseline_mean > 0:
+                factor = 0.65 if n_hist < 9 else 0.45
+                soft_floor = min(self.profile_baseline_mean * factor, 22.0 if n_hist < 9 else 16.0)
                 if mean_score < soft_floor:
                     mean_score = soft_floor
                     effective_std = max(effective_std, mean_score * 0.30)
@@ -682,6 +735,7 @@ class TwitchChatMonitor:
         # Отдельный Z-score по эмоциональным реакциям (смех / шок / хайп / кринж / клип)
         if len(self._reaction_history) >= 2:
             react_base, react_std = self._robust_baseline(self._reaction_history, floor_std=3.0, rel_std=0.32)
+            react_std = max(react_std, effective_std * 0.55, mean_score * 0.18)
             reaction_z = (reaction_score - react_base) / react_std
         else:
             react_base = reaction_score
@@ -733,11 +787,11 @@ class TwitchChatMonitor:
         min_surge_ratio = max(1.75, 1.0 + 0.28 * self.z_threshold)
         req_hype = max(self.min_hype_score, mean_score * min_surge_ratio)
 
-        # Анти-опрос / анти-приветствие: реальный момент обязан нести эмоциональную реакцию
+        # Анти-опрос / анти-приветствие: реальный момент обязан нести выраженную эмоциональную реакцию
         has_emotional_substance = (
-            reaction_ratio >= 0.20
-            or reaction_z >= 1.85
-            or (chat_z >= (self.z_threshold + 1.2) and non_noise_ratio >= 0.65)
+            reaction_ratio >= 0.25
+            or reaction_z >= 2.05
+            or (chat_z >= (self.z_threshold + 1.3) and non_noise_ratio >= 0.70 and reaction_ratio >= 0.18)
         )
 
         # Триггер 1: Взрыв чата с подтверждёнными эмоциями
@@ -782,11 +836,29 @@ class TwitchChatMonitor:
             and chat_hype_score >= max(15.0, self.min_hype_score * 0.95, mean_score * 1.60)
         )
 
-        is_spike = has_warmup and not in_cooldown and (
-            chat_spike or reaction_surge or clip_call_trigger or audio_chat_combo
+        # Скорость ускорения реакций (последние 5с против первых 5с внутри 10с окна)
+        mid_ts = now - (self.window_seconds * 0.5)
+        recent_half_react = sum(x[3] for x in counted if x[5] and x[0] >= mid_ts)
+        prev_half_react = sum(x[3] for x in counted if x[5] and x[0] < mid_ts)
+        recent_half_react_cnt = sum(1 for x in counted if x[5] and x[0] >= mid_ts)
+        recent_half_users = len({x[1] for x in counted if x[5] and x[0] >= mid_ts})
+        burst_velocity = recent_half_react / max(prev_half_react, max(3.5, react_base * 0.35))
+
+        # Триггер 5: Резкий 5-секундный панчлайн-всплеск (мгновенная реакция на шутку/фейл)
+        sharp_punchline_burst = (
+            burst_velocity >= 2.4
+            and recent_half_react_cnt >= max(5, int(round(live_med_react_cnt * 1.15)))
+            and recent_half_users >= max(4, min(self.min_unique_chatters, int(round(live_med_users * 0.85)) + 1))
+            and reaction_ratio >= 0.40
+            and reaction_z >= max(2.15, self.z_threshold * 0.82)
+            and recent_half_react >= max(10.0, react_base * 1.15)
         )
 
-        # Определяем человекочитаемый тег причины и откалиброванный индекс виральности (0..100)
+        is_spike = has_warmup and not in_cooldown and (
+            chat_spike or reaction_surge or clip_call_trigger or audio_chat_combo or sharp_punchline_burst
+        )
+
+        # Определяем человекочитаемый тег причины и откалиброванный индекс виральности (0..99.9 без слипания в 100)
         if clip_call_trigger:
             moment_tag = EMOTION_LABELS["clip"]
         elif audio_chat_combo and not (chat_spike or reaction_surge):
@@ -795,18 +867,16 @@ class TwitchChatMonitor:
             moment_tag = EMOTION_LABELS.get(dominant_cat, "🔥 Хайп")
 
         surge_ratio = hype_score / max(mean_score, 8.0)
-        viral_score = max(
-            0.0,
-            min(
-                100.0,
-                max(0.0, z_score - 1.5) * 11.0
-                + max(0.0, reaction_z - 1.5) * 9.0
-                + reaction_ratio * 24.0
-                + min(18.0, max(0.0, surge_ratio - 1.5) * 8.0)
-                + (14.0 if clip_call_trigger else min(8.0, clip_call_users * 2.0))
-                + (min(10.0, max(0.0, audio_z - 2.0) * 5.0) if self.use_audio_peaks else 0.0),
-            ),
+        raw_viral = (
+            max(0.0, z_score - 1.4) * 9.5
+            + max(0.0, reaction_z - 1.4) * 8.0
+            + reaction_ratio * 22.0
+            + min(20.0, math.log1p(max(0.0, surge_ratio - 1.2)) * 13.0)
+            + (12.0 if clip_call_trigger else min(7.0, clip_call_users * 1.8))
+            + (min(10.0, max(0.0, audio_z - 1.8) * 4.0) if self.use_audio_peaks else 0.0)
+            + min(8.0, max(0.0, burst_velocity - 1.5) * 4.5)
         )
+        viral_score = min(99.9, 100.0 * math.tanh(max(0.0, raw_viral) / 72.0))
 
         sorted_msgs = sorted(counted, key=lambda x: x[3], reverse=True)
         top_messages = [f"{u}: {t}" for _, u, t, _, _, _ in sorted_msgs[:3]]
@@ -827,10 +897,15 @@ class TwitchChatMonitor:
                 self._active_highlight_start = onset_ts - self.pre_roll
                 self._active_last_hyped_ts = now
                 self._active_peak_score = hype_score
-                self._active_peak_z = max(z_score, reaction_z)
+                self._active_peak_z = max(z_score, reaction_z * 0.90)
                 self._active_peak_reaction_z = reaction_z
                 self._active_peak_reaction_ratio = reaction_ratio
                 self._active_peak_viral = viral_score
+                self._active_peak_raw_viral = raw_viral
+                self._active_peak_surge_ratio = surge_ratio
+                self._active_peak_audio_z = max(0.0, audio_z)
+                self._active_peak_clip_callers = clip_call_users
+                self._active_peak_velocity = burst_velocity
                 self._active_hyped_windows = 1
                 self._active_moment_tag = moment_tag
                 self._active_msg_count = msg_count
@@ -850,26 +925,32 @@ class TwitchChatMonitor:
                 self._active_last_hyped_ts = now
                 self._active_hyped_windows += 1
                 self._active_peak_score = max(self._active_peak_score, hype_score)
-                self._active_peak_z = max(self._active_peak_z, z_score, reaction_z)
+                self._active_peak_z = max(self._active_peak_z, z_score, reaction_z * 0.90)
                 self._active_peak_reaction_z = max(self._active_peak_reaction_z, reaction_z)
                 self._active_peak_reaction_ratio = max(self._active_peak_reaction_ratio, reaction_ratio)
-                # Продолжительная волна реакций (2+ окна подряд) получает бонус к индексу виральности
-                sustained_bonus = 10.0 if self._active_hyped_windows >= 2 else 0.0
-                boosted_viral = min(100.0, viral_score + sustained_bonus)
+                self._active_peak_raw_viral = max(self._active_peak_raw_viral, raw_viral)
+                self._active_peak_surge_ratio = max(self._active_peak_surge_ratio, surge_ratio)
+                self._active_peak_audio_z = max(self._active_peak_audio_z, max(0.0, audio_z))
+                self._active_peak_clip_callers = max(self._active_peak_clip_callers, clip_call_users)
+                self._active_peak_velocity = max(self._active_peak_velocity, burst_velocity)
+                # Единый плавный бонус за продолжительную волну реакций (без двойного начисления)
+                sustained_raw = min(22.0, max(0, self._active_hyped_windows - 1) * 11.0)
+                boosted_viral = min(99.9, 100.0 * math.tanh((self._active_peak_raw_viral + sustained_raw) / 72.0))
                 if boosted_viral > self._active_peak_viral:
                     self._active_peak_viral = boosted_viral
                     if moment_tag != EMOTION_LABELS["normal"]:
                         self._active_moment_tag = moment_tag
-                self._active_msg_count += msg_count
+                self._active_msg_count += msg_count if update_history else max(1, msg_count // 2)
                 if len(self._active_samples) < 5:
                     self._active_samples.extend(top_messages[:2])
             else:
                 end_anchor = now if still_hyped else self._active_last_hyped_ts
                 clip_start = self._active_highlight_start
                 clip_end = min(end_anchor + self.post_roll, clip_start + self.max_clip_seconds)
+                sustained_raw = min(22.0, max(0, self._active_hyped_windows - 1) * 11.0)
                 final_viral = min(
-                    100.0,
-                    self._active_peak_viral + (8.0 if self._active_hyped_windows >= 2 else 0.0),
+                    99.9,
+                    100.0 * math.tanh((self._active_peak_raw_viral + sustained_raw) / 72.0),
                 )
                 if final_viral >= self.min_viral_score:
                     emitted_event = ClipEvent(
@@ -884,6 +965,11 @@ class TwitchChatMonitor:
                         reaction_ratio=round(self._active_peak_reaction_ratio, 2),
                         reaction_z=round(self._active_peak_reaction_z, 2),
                         viral_score=round(final_viral, 1),
+                        surge_ratio=round(self._active_peak_surge_ratio, 2),
+                        audio_z=round(self._active_peak_audio_z, 2),
+                        sustained_windows=int(self._active_hyped_windows),
+                        clip_call_users=int(self._active_peak_clip_callers),
+                        burst_velocity=round(self._active_peak_velocity, 2),
                     )
                     self._last_clip_end_ts = clip_end
                 else:
@@ -891,6 +977,11 @@ class TwitchChatMonitor:
                     self._last_clip_end_ts = max(self._last_clip_end_ts, now - self.cooldown_seconds + 30.0)
                 self._active_highlight_start = None
                 self._active_last_hyped_ts = 0.0
+                self._active_peak_raw_viral = 0.0
+                self._active_peak_surge_ratio = 1.0
+                self._active_peak_audio_z = 0.0
+                self._active_peak_clip_callers = 0
+                self._active_peak_velocity = 1.0
                 self._active_hyped_windows = 0
 
         # Обновляем скользящую статистически независимую историю (раз в 10с при шаге 5с)

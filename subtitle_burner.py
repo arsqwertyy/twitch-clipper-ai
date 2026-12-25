@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import re
 import subprocess
 from dataclasses import dataclass
@@ -11,7 +13,10 @@ from ffmpeg_utils import WIN_NO_WINDOW, get_ffmpeg_path, setup_nvidia_dlls
 
 setup_nvidia_dlls()
 
-from faster_whisper import WhisperModel  # noqa: E402
+try:
+    from faster_whisper import WhisperModel  # noqa: E402
+except ImportError:
+    WhisperModel = None  # type: ignore[assignment]
 
 
 HALLUCINATION_PHRASES = (
@@ -36,18 +41,73 @@ HALLUCINATION_PHRASES = (
     "музыка",
     "[музыка]",
     "♪",
+    "разговорная русская речь",
+    "чат, донат, клип",
+    "донат, клип, игра",
+    "донатафон",
+    "донатуфон",
 )
 
-DEFAULT_RU_PROMPT = (
-    "Разговорная русская речь на стриме Twitch. "
-    "Чат, донат, клип, игра, стрим, бро, короче."
-)
-DEFAULT_RU_HOTWORDS = (
-    "донат донатофон стрим стример чат клип тильт имба катка чел бро кринж твич "
-    "GTA ChatGPT Discord"
-)
+DEFAULT_RU_PROMPT = ""
+DEFAULT_RU_HOTWORDS = ""
 
 STRAY_PUNCT_RE = re.compile(r"^[.,!?;:…—\-]+$")
+
+_SUB_VOWELS_RE = re.compile(
+    r"(?:"
+    r"х([у])(?=[йяеёи])|"
+    r"бл([я])|"
+    r"п([и])(?=зд)|"
+    r"([её])(?=б)|"
+    r"с([у])(?=[кч])|"
+    r"п([и])(?=д[оа]?р)|"
+    r"сп([е])(?=рм)|"
+    r"шл([ю])(?=х)|"
+    r"г([а])(?=ндон)|"
+    r"м([у])(?=да)|"
+    r"м([и])(?=нет)|"
+    r"др([о])(?=ч)"
+    r")",
+    re.IGNORECASE,
+)
+_SUB_PROFANITY_RE = re.compile(
+    r"\b(?:"
+    r"(?:на|ни|по|за|а|о|под|об|раз)?х[у][йяеёи]\w*|"
+    r"(?:у|о)?бл(?:я(?:[дтсчк]\w*|ть)?)\b|"
+    r"(?:до|за|ис|на|объ?|от|пере|под|по|про|разъ?|с|у)?п[и]зд\w*|"
+    r"(?:вы|до|за|на|объ?|от|пере|под|по|про|разъ?|съ|въ)?[её]б(?:[аяеёиуо]\w*|л[аоу]\w*|н[уё]\w*)|"
+    r"сук[аиуой]\w*|сучк\w*|"
+    r"пид[оа]р\w*|пидр\w*|сперм\w*|шлюх\w*|гандон\w*|муда[кч]\w*|минет\w*|дроч\w*|долбо[её]б\w*"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _highpass_65hz(audio: np.ndarray, sr: int = 16000) -> np.ndarray:
+    """Быстрый FFT high-pass фильтр (65 Гц) в памяти за ~2 мс без повторного запуска ffmpeg."""
+    if audio.size < 64:
+        return audio
+    spec = np.fft.rfft(audio)
+    freqs = np.fft.rfftfreq(audio.size, d=1.0 / sr)
+    gain = np.where(freqs >= 65.0, 1.0, (freqs / 65.0) ** 2).astype(np.float32)
+    return np.fft.irfft(spec * gain, n=audio.size).astype(np.float32)
+
+
+def _mask_profanity_for_subs(word: str) -> str:
+    """Мягко цензурирует явный мат на экране (ПИЗДЕЦ -> П*ЗДЕЦ, НАХУЙ -> НАХ*Й), сохраняя смысл и пунктуацию."""
+    def _repl(m: re.Match) -> str:
+        tok = m.group(0)
+        if "*" in tok:
+            return tok
+        mv = _SUB_VOWELS_RE.search(tok)
+        if mv and mv.lastindex:
+            for gi in range(1, mv.lastindex + 1):
+                if mv.group(gi) is not None:
+                    s_i, e_i = mv.span(gi)
+                    return tok[:s_i] + "*" + tok[e_i:]
+        return tok
+
+    return _SUB_PROFANITY_RE.sub(_repl, word)
 
 # Корни эмоциональных слов, триггеров и экспрессии для ярко-красной акцентной подсветки в субтитрах
 EMOTIONAL_ROOTS = (
@@ -63,6 +123,16 @@ class WordTiming:
     word: str
     start: float
     end: float
+
+
+SUBTITLE_FONT_CHOICES = (
+    "Segoe UI Black",
+    "Impact",
+    "Arial",
+    "Trebuchet MS",
+    "Bahnschrift",
+    "Verdana",
+)
 
 
 class SubtitleGenerator:
@@ -83,6 +153,7 @@ class SubtitleGenerator:
         self.font_name: str = str(sub_cfg.get("font_name", "Arial"))
         self.font_size: int = int(sub_cfg.get("font_size", 72))
         self.margin_v: int = int(sub_cfg.get("margin_v", 420))
+        self.safe_zone_margins: bool = bool(sub_cfg.get("safe_zone_margins", True))
         self.smart_hook: bool = bool(sub_cfg.get("smart_hook", True))
         self.initial_prompt: Optional[str] = sub_cfg.get("initial_prompt")
         self.hotwords: Optional[str] = sub_cfg.get("hotwords")
@@ -100,9 +171,11 @@ class SubtitleGenerator:
         self.last_words: list[WordTiming] = []
         self.last_phrases: list[list[WordTiming]] = []
 
-    def load_model(self) -> WhisperModel:
+    def load_model(self) -> "WhisperModel":
         if self._model is not None:
             return self._model
+        if WhisperModel is None:
+            raise RuntimeError("faster-whisper не установлен")
 
         candidates: list[tuple[str, str]] = []
         if self.device == "cuda":
@@ -145,8 +218,8 @@ class SubtitleGenerator:
         words: list[WordTiming] = []
 
         if self.enabled and audio.size >= 8000:
-            # Для Whisper убираем саб-бас / гул взрывов (< 65 Гц), оставляя сырой звук для Smart Hook
-            speech_audio = self._load_audio_16k(video_path, highpass_hz=65)
+            # Для Whisper убираем саб-бас / гул взрывов (< 65 Гц) прямо в памяти, оставляя сырой звук для Smart Hook
+            speech_audio = _highpass_65hz(audio, sr=16000)
             if speech_audio.size < 8000:
                 speech_audio = audio
             try:
@@ -218,18 +291,25 @@ class SubtitleGenerator:
         ass_output_path.write_text(ass_content, encoding="utf-8-sig")
         return len(words), trim_info
 
-    def write_ass_for_pause(self, ass_output_path: Path, pause_time: float) -> bool:
+    def write_ass_for_pauses(self, ass_output_path: Path, pause_times: list[float]) -> bool:
         """
-        Пересобирает .ass для версии со стоп-кадром баннера:
-        разрывает группу субтитров ровно по точке pause_time и очищает ±0.04с вокруг стоп-кадра,
+        Пересобирает .ass для версии со стоп-кадрами баннера (1 или несколько пауз):
+        разрывает группы субтитров ровно по точкам pause_times и очищает ±0.04с вокруг каждой паузы,
         чтобы на паузе за баннером никогда не зависали слова и не спойлерилась следующая фраза.
         """
         if not self.enabled or not self.last_words:
             return False
-        phrases = self._group_words_into_phrases(self.last_words, split_at_time=pause_time)
-        ass_content = self._build_ass_document(phrases, pause_time=pause_time)
+        clean_pauses = sorted(float(t) for t in pause_times if float(t) > 0.05)
+        if not clean_pauses:
+            return False
+        phrases = self._group_words_into_phrases(self.last_words, split_at_times=clean_pauses)
+        ass_content = self._build_ass_document(phrases, pause_times=clean_pauses)
         ass_output_path.write_text(ass_content, encoding="utf-8-sig")
         return True
+
+    def write_ass_for_pause(self, ass_output_path: Path, pause_time: float) -> bool:
+        """Совместимость: пересобирает .ass для одной точки паузы."""
+        return self.write_ass_for_pauses(ass_output_path, [pause_time])
 
     @staticmethod
     def _load_audio_16k(video_path: Path, highpass_hz: int = 0) -> np.ndarray:
@@ -279,15 +359,15 @@ class SubtitleGenerator:
             word_timestamps=True,
             vad_filter=True,
             vad_parameters=dict(
-                threshold=0.35,
-                min_speech_duration_ms=150,
+                threshold=0.42,
+                min_speech_duration_ms=200,
                 min_silence_duration_ms=450,
-                speech_pad_ms=300,
+                speech_pad_ms=250,
             ),
-            condition_on_previous_text=True,
+            condition_on_previous_text=False,
             initial_prompt=prompt or None,
             hotwords=hotwords or None,
-            hallucination_silence_threshold=1.5,
+            hallucination_silence_threshold=1.2,
         )
 
         words: list[WordTiming] = []
@@ -298,19 +378,22 @@ class SubtitleGenerator:
             seg_text_lower = (seg.text or "").strip().lower()
             if not seg_text_lower or any(h in seg_text_lower for h in HALLUCINATION_PHRASES):
                 continue
-            # Отсекаем галлюцинации поверх фоновой музыки/игрового шума и зацикленные сегменты
-            if getattr(seg, "no_speech_prob", 0.0) > 0.75 and getattr(seg, "avg_logprob", 0.0) < -1.0:
+            # Отсекаем галлюцинации поверх фоновой музыки/игрового шума и ложный перевод английских катсцен игры
+            if getattr(seg, "no_speech_prob", 0.0) > 0.62 or getattr(seg, "avg_logprob", 0.0) < -0.78:
                 continue
-            if getattr(seg, "compression_ratio", 0.0) > 2.4:
+            if getattr(seg, "compression_ratio", 0.0) > 2.3:
                 continue
             if not seg.words:
+                continue
+            avg_w_prob = sum(float(getattr(w, "probability", 1.0)) for w in seg.words) / max(1, len(seg.words))
+            if avg_w_prob < 0.42:
                 continue
 
             for w in seg.words:
                 cleaned = w.word.strip()
                 if not cleaned:
                     continue
-                if getattr(w, "probability", 1.0) < 0.05 and len(cleaned) <= 2:
+                if getattr(w, "probability", 1.0) < 0.18 and len(cleaned) <= 3:
                     continue
 
                 start_t = max(0.0, float(w.start))
@@ -346,7 +429,15 @@ class SubtitleGenerator:
         self,
         words: list[WordTiming],
         split_at_time: Optional[float] = None,
+        split_at_times: Optional[list[float]] = None,
     ) -> list[list[WordTiming]]:
+        splits: list[float] = []
+        if split_at_time is not None:
+            splits.append(float(split_at_time))
+        if split_at_times:
+            splits.extend(float(t) for t in split_at_times)
+        splits.sort()
+
         phrases: list[list[WordTiming]] = []
         current: list[WordTiming] = []
 
@@ -356,10 +447,9 @@ class SubtitleGenerator:
                 pause = w.start - prev_w.end
                 prev_word = prev_w.word
                 ends_sentence = prev_word.endswith((".", "!", "?"))
-                crosses_banner = (
-                    split_at_time is not None
-                    and prev_w.start < split_at_time
-                    and (w.start >= split_at_time - 0.02 or prev_w.end <= split_at_time <= w.start)
+                crosses_banner = any(
+                    prev_w.start < sp and (w.start >= sp - 0.02 or prev_w.end <= sp <= w.start)
+                    for sp in splits
                 )
                 if len(current) >= self.words_per_phrase or pause > 0.65 or ends_sentence or crosses_banner:
                     phrases.append(current)
@@ -382,11 +472,21 @@ class SubtitleGenerator:
         self,
         phrases: list[list[WordTiming]],
         pause_time: Optional[float] = None,
+        pause_times: Optional[list[float]] = None,
     ) -> str:
         """
         Генерирует .ass документ со стилем TikTok:
         динамические субтитры с поп-анимацией (пружинкой) и 2 цветами акцентов (Желтый и Красный).
         """
+        if self.play_res_x == 1080 and self.play_res_y == 1920 and self.safe_zone_margins:
+            margin_l, margin_r = 110, 140
+            margin_v = max(360, self.margin_v)
+            outline, shadow = 6, 2
+        else:
+            margin_l, margin_r = 60, 60
+            margin_v = self.margin_v
+            outline, shadow = 5, 3
+
         header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {self.play_res_x}
@@ -396,23 +496,31 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: TikTok,{self.font_name},{self.font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,5,3,2,60,60,{self.margin_v},1
+Style: TikTok,{self.font_name},{self.font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,{outline},{shadow},2,{margin_l},{margin_r},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
         lines = [header.strip()]
         pause_pad = 0.04
+        pauses: list[float] = []
+        if pause_time is not None:
+            pauses.append(float(pause_time))
+        if pause_times:
+            pauses.extend(float(t) for t in pause_times)
+        pauses = sorted(set(pauses))
 
         # Динамические субтитры с поп-анимацией (пружинкой) и 2 цветами акцентов (Желтый + Красный)
         for p_idx, phrase in enumerate(phrases):
             next_phrase_start = phrases[p_idx + 1][0].start if p_idx + 1 < len(phrases) else None
-            phrase_is_before_pause = (
-                pause_time is not None and phrase[0].start < (pause_time - 0.01)
-            )
-            phrase_is_after_pause = (
-                pause_time is not None and not phrase_is_before_pause
-            )
+            p_start = phrase[0].start
+            prev_pt: Optional[float] = None
+            next_pt: Optional[float] = None
+            for pt in pauses:
+                if p_start < (pt - 0.01):
+                    next_pt = pt
+                    break
+                prev_pt = pt
 
             for idx, active_word in enumerate(phrase):
                 start_ts = active_word.start
@@ -423,17 +531,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     if next_phrase_start is not None:
                         end_ts = min(end_ts, max(active_word.end, next_phrase_start - 0.02))
 
-                if pause_time is not None:
-                    if phrase_is_before_pause:
-                        max_allowed_end = max(0.05, pause_time - pause_pad)
-                        if start_ts >= max_allowed_end:
-                            continue
-                        end_ts = min(end_ts, max_allowed_end)
-                    elif phrase_is_after_pause:
-                        min_allowed_start = pause_time + pause_pad
-                        if start_ts < min_allowed_start:
-                            start_ts = min_allowed_start
-                        end_ts = max(end_ts, start_ts + 0.08)
+                if prev_pt is not None:
+                    min_allowed_start = prev_pt + pause_pad
+                    if start_ts < min_allowed_start:
+                        start_ts = min_allowed_start
+                    end_ts = max(end_ts, start_ts + 0.08)
+
+                if next_pt is not None:
+                    max_allowed_end = max(0.05, next_pt - pause_pad)
+                    if start_ts >= max_allowed_end:
+                        continue
+                    end_ts = min(end_ts, max_allowed_end)
 
                 if end_ts <= start_ts + 0.02:
                     continue
@@ -443,12 +551,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
                 rendered_words = []
                 for j, w in enumerate(phrase):
-                    safe_word = (
-                        w.word.replace("\\", "")
-                        .replace("{", "")
-                        .replace("}", "")
-                        .upper()
-                    )
+                    raw_word = w.word.replace("\\", "").replace("{", "").replace("}", "")
+                    safe_word = _mask_profanity_for_subs(raw_word).upper()
                     is_emo = self._is_emotional_word(w.word)
                     if j == idx:
                         if is_emo:

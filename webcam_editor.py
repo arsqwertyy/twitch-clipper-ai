@@ -137,6 +137,7 @@ class WebcamEditorDialog(ctk.CTkToplevel):
         self.canvas.bind("<B1-Motion>", self._on_mouse_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_mouse_up)
         self.canvas.bind("<MouseWheel>", self._on_mouse_wheel)
+        self.bind("<Escape>", lambda _e: self.destroy())
 
         # Правая панель: Предпросмотр верхнего блока TikTok и ползунок размера
         right_frame = ctk.CTkFrame(body, fg_color="#181820", corner_radius=12, width=275)
@@ -203,6 +204,13 @@ class WebcamEditorDialog(ctk.CTkToplevel):
             command=self._save_and_close,
         ).pack(side="bottom", fill="x", padx=14, pady=14)
 
+    def _safe_ui(self, fn: Callable[[], None]) -> None:
+        try:
+            if self.winfo_exists():
+                fn()
+        except Exception:
+            pass
+
     def _next_vod_frame(self) -> None:
         self._vod_sample_index += 1
         self.status_lbl.configure(text=f"⏳ Загрузка другого кадра @{self.channel}...", text_color="#fbc531")
@@ -232,9 +240,11 @@ class WebcamEditorDialog(ctk.CTkToplevel):
                 if not vids:
                     self.after(
                         0,
-                        lambda: self.status_lbl.configure(
-                            text=f"⚠️ У @{self.channel} нет доступных VOD. Выделите область ориентировочно.",
-                            text_color="#fbc531",
+                        lambda: self._safe_ui(
+                            lambda: self.status_lbl.configure(
+                                text=f"⚠️ У @{self.channel} нет доступных VOD. Выделите область ориентировочно.",
+                                text_color="#fbc531",
+                            )
                         ),
                     )
                     return
@@ -310,11 +320,13 @@ class WebcamEditorDialog(ctk.CTkToplevel):
             if jpg_path.exists():
                 pil_img = Image.open(jpg_path).convert("RGB")
                 self._pil_frame = pil_img
-                self.after(0, self._on_frame_loaded)
+                self.after(0, lambda: self._safe_ui(self._on_frame_loaded))
         except Exception as exc:
-            self.after(0, lambda e=exc: self.status_lbl.configure(text=f"Ошибка загрузки кадра: {e!r}"))
+            self.after(0, lambda e=exc: self._safe_ui(lambda: self.status_lbl.configure(text=f"Ошибка загрузки кадра: {e!r}")))
 
     def _on_frame_loaded(self) -> None:
+        if not self.winfo_exists():
+            return
         self.status_lbl.configure(
             text=f"✅ Кадр @{self.channel} загружен! Передвиньте зеленую рамку на вебкамеру и нажмите «Сохранить».",
             text_color="#00e676",
@@ -348,7 +360,7 @@ class WebcamEditorDialog(ctk.CTkToplevel):
         self._redraw_canvas()
 
     def _on_mouse_wheel(self, event: tk.Event) -> None:
-        delta = 0.015 if event.delta > 0 else -0.015
+        delta = 0.022 if event.delta > 0 else -0.022
         new_w = max(0.12, min(0.48, self.cw + delta))
         self.size_slider.set(new_w)
         self._on_size_slider(new_w)

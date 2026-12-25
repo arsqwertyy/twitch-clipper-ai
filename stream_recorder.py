@@ -1,5 +1,7 @@
 ﻿import asyncio
 import os
+import random
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -13,6 +15,75 @@ from ffmpeg_utils import WIN_NO_WINDOW, get_ffmpeg_path, get_streamlink_cmd
 
 TWITCH_GQL_URL = "https://gql.twitch.tv/gql"
 TWITCH_PUBLIC_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko"
+
+
+def check_channels_online_gql(channels: list[str], timeout: float = 8.0) -> Optional[dict[str, dict]]:
+    """
+    Пакетно проверяет онлайн-статус, зрителей и текущую игру списка каналов через Twitch GQL.
+    Возвращает {channel: {"is_live": bool, "viewers": int, "game_name": str, "stream_title": str}}
+    или None, если Twitch не ответил.
+    """
+    clean_channels: list[str] = []
+    for raw in channels:
+        ch = normalize_channel(str(raw))
+        if ch and re.fullmatch(r"[a-z0-9_]{1,40}", ch) and ch not in clean_channels:
+            clean_channels.append(ch)
+    if not clean_channels:
+        return {}
+
+    result: dict[str, dict] = {}
+    any_ok = False
+    headers = {"Client-Id": TWITCH_PUBLIC_CLIENT_ID, "User-Agent": "Mozilla/5.0"}
+
+    for start in range(0, len(clean_channels), 20):
+        chunk = clean_channels[start : start + 20]
+        parts = [
+            f'c{idx}: user(login: "{ch}") {{ login stream {{ id type viewersCount title game {{ name }} }} }}'
+            for idx, ch in enumerate(chunk)
+        ]
+        query = "query { " + " ".join(parts) + " }"
+        try:
+            r = requests.post(
+                TWITCH_GQL_URL,
+                headers=headers,
+                json={"query": query},
+                timeout=timeout,
+            )
+            if r.status_code != 200:
+                continue
+            payload = r.json()
+            data = payload.get("data")
+            if not isinstance(data, dict):
+                continue
+            any_ok = True
+            for idx, ch in enumerate(chunk):
+                user = data.get(f"c{idx}")
+                st = user.get("stream") if isinstance(user, dict) else None
+                if isinstance(st, dict) and st.get("id"):
+                    try:
+                        viewers = int(st.get("viewersCount") or 0)
+                    except (TypeError, ValueError):
+                        viewers = 0
+                    game_obj = st.get("game")
+                    game_name = str(game_obj.get("name") or "").strip() if isinstance(game_obj, dict) else ""
+                    stream_title = str(st.get("title") or "").strip()
+                    result[ch] = {
+                        "is_live": True,
+                        "viewers": viewers,
+                        "game_name": game_name,
+                        "stream_title": stream_title,
+                    }
+                else:
+                    result[ch] = {
+                        "is_live": False,
+                        "viewers": 0,
+                        "game_name": "",
+                        "stream_title": "",
+                    }
+        except Exception:
+            continue
+
+    return result if any_ok else None
 
 
 def _seg_times(path: Path, fallback_duration: float) -> Optional[tuple[float, float, int]]:
@@ -59,6 +130,10 @@ class StreamRecorder:
 
         self.on_status_change = on_status_change
         self.is_live = False
+        self.last_check_error: str = ""
+        self.current_game: str = ""
+        self.current_stream_title: str = ""
+        self._last_meta_refresh_ts: float = 0.0
         self._running = False
         self._active_locks = 0
 
@@ -67,6 +142,33 @@ class StreamRecorder:
         self._session_id = 0
         self._run_id = int(time.time())
         self.audio_tracker = AudioPeakTracker()
+
+    def get_current_game(self, refresh_if_stale: bool = False) -> str:
+        """Возвращает текущую категорию/игру стрима на Twitch (с опциональным обновлением раз в 10 мин)."""
+        if not self.is_live:
+            return ""
+        if refresh_if_stale and (time.time() - self._last_meta_refresh_ts) >= 600.0:
+            gql_query = "query($login:String!){user(login:$login){stream{id title game{name}}}}"
+            try:
+                r = requests.post(
+                    TWITCH_GQL_URL,
+                    headers={"Client-Id": TWITCH_PUBLIC_CLIENT_ID, "User-Agent": "Mozilla/5.0"},
+                    json={"query": gql_query, "variables": {"login": self.channel}},
+                    timeout=3.0,
+                )
+                if r.status_code == 200:
+                    data = r.json()
+                    st = ((data.get("data") or {}).get("user") or {}).get("stream")
+                    if isinstance(st, dict) and st.get("id"):
+                        game_obj = st.get("game")
+                        self.current_game = (
+                            str(game_obj.get("name") or "").strip() if isinstance(game_obj, dict) else ""
+                        )
+                        self.current_stream_title = str(st.get("title") or "").strip()
+                        self._last_meta_refresh_ts = time.time()
+            except Exception:
+                pass
+        return self.current_game
 
     def get_recent_audio_stats(self) -> tuple[float, float]:
         """Возвращает (audio_z_score, peak_db) за последние 10 секунд записанного эфира."""
@@ -178,6 +280,9 @@ class StreamRecorder:
         cleanup_task = asyncio.create_task(self._cleanup_loop())
 
         try:
+            stagger = random.uniform(0.0, 2.5)
+            if stagger > 0:
+                await asyncio.sleep(stagger)
             while self._running:
                 online = await asyncio.to_thread(self._check_stream_online)
                 if not self._running:
@@ -194,10 +299,17 @@ class StreamRecorder:
                             if self.check_interval >= 60
                             else f"{int(self.check_interval)} сек"
                         )
-                        self._notify(
-                            False,
-                            f"Канал {self.channel} сейчас оффлайн. Повторная проверка через {wait_txt}...",
-                        )
+                        if self.last_check_error:
+                            self._notify(
+                                False,
+                                f"Канал {self.channel} ОНЛАЙН на Twitch, но Streamlink не открыл поток "
+                                f"({self.last_check_error}). Повтор через {wait_txt}...",
+                            )
+                        else:
+                            self._notify(
+                                False,
+                                f"Канал {self.channel} сейчас оффлайн. Повторная проверка через {wait_txt}...",
+                            )
                     await asyncio.sleep(self.check_interval)
                     continue
 
@@ -224,13 +336,14 @@ class StreamRecorder:
         Мгновенно (~0.15с) проверяет онлайн через Twitch GQL без запуска тяжёлых подпроцессов
         для оффлайн-каналов, а при необходимости подтверждает поток через Streamlink.
         """
-        gql_query = "query($login:String!){user(login:$login){stream{id type}}}"
+        self.last_check_error = ""
+        gql_query = "query($login:String!){user(login:$login){stream{id type title game{name}}}}"
         gql_ok = False
         gql_live = False
         try:
             r = requests.post(
                 TWITCH_GQL_URL,
-                headers={"Client-Id": TWITCH_PUBLIC_CLIENT_ID},
+                headers={"Client-Id": TWITCH_PUBLIC_CLIENT_ID, "User-Agent": "Mozilla/5.0"},
                 json={"query": gql_query, "variables": {"login": self.channel}},
                 timeout=6,
             )
@@ -241,10 +354,21 @@ class StreamRecorder:
                     gql_ok = True
                     st = user.get("stream")
                     gql_live = bool(isinstance(st, dict) and st.get("id"))
+                    if gql_live and isinstance(st, dict):
+                        game_obj = st.get("game")
+                        self.current_game = (
+                            str(game_obj.get("name") or "").strip() if isinstance(game_obj, dict) else ""
+                        )
+                        self.current_stream_title = str(st.get("title") or "").strip()
+                        self._last_meta_refresh_ts = time.time()
+                    else:
+                        self.current_game = ""
+                        self.current_stream_title = ""
+                        self._last_meta_refresh_ts = 0.0
         except Exception:
             gql_ok = False
 
-        # Если GQL точно ответил, что стрима сейчас нет — не тратим ресурсы на запуск streamlink.exe
+        # Если GQL точно ответил, что стрима сейчас нет — не тратим ресурсы на запуск streamlink
         if gql_ok and not gql_live:
             return False
 
@@ -260,8 +384,16 @@ class StreamRecorder:
                 creationflags=WIN_NO_WINDOW,
             )
             out = res.stdout.strip()
-            return res.returncode == 0 and out.startswith("http")
-        except Exception:
+            if res.returncode == 0 and out.startswith("http"):
+                return True
+            if gql_ok and gql_live:
+                raw_err = (res.stderr or res.stdout or "").strip()
+                err_txt = re.sub(r"\s+", " ", raw_err)[:160]
+                self.last_check_error = err_txt or f"код {res.returncode}"
+            return False
+        except Exception as exc:
+            if gql_ok and gql_live:
+                self.last_check_error = str(exc).strip()[:160] or exc.__class__.__name__
             return gql_live
 
     async def _record_stream_session(self, session_id: int) -> None:
@@ -339,17 +471,38 @@ class StreamRecorder:
             self._terminate_processes()
 
     def _terminate_processes(self) -> None:
-        # Сначала streamlink (источник), затем даём ffmpeg корректно дописать последний сегмент
-        for proc in (self._streamlink_proc, self._ffmpeg_proc):
-            if proc is not None and proc.poll() is None:
+        # На Windows streamlink.exe является обёрткой и может оставлять дочерний python.exe — завершаем дерево PID.
+        if self._streamlink_proc is not None and self._streamlink_proc.poll() is None:
+            if os.name == "nt":
                 try:
-                    proc.terminate()
-                    proc.wait(timeout=3)
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(self._streamlink_proc.pid)],
+                        capture_output=True,
+                        timeout=4,
+                        creationflags=WIN_NO_WINDOW,
+                    )
+                except Exception:
+                    pass
+            if self._streamlink_proc.poll() is None:
+                try:
+                    self._streamlink_proc.terminate()
+                    self._streamlink_proc.wait(timeout=2)
                 except Exception:
                     try:
-                        proc.kill()
+                        self._streamlink_proc.kill()
                     except Exception:
                         pass
+
+        # Даём ffmpeg корректно дописать последний сегмент после закрытия потока
+        if self._ffmpeg_proc is not None and self._ffmpeg_proc.poll() is None:
+            try:
+                self._ffmpeg_proc.terminate()
+                self._ffmpeg_proc.wait(timeout=3)
+            except Exception:
+                try:
+                    self._ffmpeg_proc.kill()
+                except Exception:
+                    pass
         self._streamlink_proc = None
         self._ffmpeg_proc = None
 

@@ -1,8 +1,13 @@
-# Секретные ключи и токены OAuth 2.0 YouTube API (НИКОГДА не загружать в публичный репозиторий!)
+# Сессия браузера YouTube Studio и история загрузок (НИКОГДА не загружать в публичный репозиторий!)
 client_secrets.json
 youtube_token.json
 .yt_api_channel.json
+.yt_studio_session.json
+.yt_chrome_profile/
 youtube_uploads.json
+.tt_studio_session.json
+.tt_chrome_profile/
+tiktok_uploads.json
 
 # Виртуальное окружение и кэш Python
 .venv/
@@ -15,3 +20,8 @@ buffer/
 clips/
 *.ts
 *.ass
+
+# Локальные переменные окружения и временные файлы
+.env
+.env.*
+*.tmp
